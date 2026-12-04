@@ -8,6 +8,7 @@ import os
 import re
 import secrets
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 
 from . import config   # loads .env before the engine reads its settings
 
@@ -28,7 +29,9 @@ from pipeline import editor, llm
 from pipeline.planner import estimated_seconds
 from pipeline.scrape import UnsafeURL, check_url
 
-from . import db, worker
+from . import db, settings, worker
+
+settings.apply()   # keys saved on the Settings page override .env
 
 MAX_SECONDS = 185
 
@@ -110,6 +113,66 @@ def get_project(pid):
 
 
 # ---------------------------------------------------------------- projects
+
+VOICE_FIELDS = {   # voice service -> its settings: (variable, label, 'key' | 'voice' | 'model' | 'text')
+    'elevenlabs': [('ELEVENLABS_API_KEY', 'API key', 'key'), ('ELEVEN_MODEL', 'Model', 'model')],
+    'openai': [('OPENAI_VOICE', 'Voice', 'voice'), ('OPENAI_TTS_MODEL', 'Model', 'model'),
+               ('OPENAI_TTS_INSTRUCTIONS', 'Speaking style (optional)', 'text')],
+    'google': [('GOOGLE_TTS_API_KEY', 'API key', 'key'), ('GOOGLE_VOICE', 'Voice', 'voice')],
+    'azure': [('AZURE_SPEECH_KEY', 'API key', 'key'), ('AZURE_SPEECH_REGION', 'Region (e.g. eastus)', 'text'),
+              ('AZURE_VOICE', 'Voice', 'voice')],
+    'deepgram': [('DEEPGRAM_API_KEY', 'API key', 'key'), ('DEEPGRAM_VOICE', 'Voice', 'voice')],
+}
+
+
+PLACEHOLDERS = {'ELEVEN_MODEL': tts.MODEL, 'OPENAI_TTS_MODEL': 'the newest from your list', 'AZURE_SPEECH_REGION': 'eastus',
+                'OPENAI_TTS_INSTRUCTIONS': 'e.g. Upbeat, friendly product narrator', 'GOOGLE_VOICE': 'a Chirp 3 HD voice from the list'}
+
+
+def settings_view():
+    saved = settings.load()
+    want_llm = (os.environ.get('LLM_PROVIDER') or 'auto').lower()
+    live_llm = [p for p in llm.PROVIDERS if (p != 'ollama' and llm.has_key(p)) or (p == 'ollama' and want_llm == 'ollama')]
+    live_tts = [p for p in tts.PROVIDERS if tts.has_key(p)]
+    with ThreadPoolExecutor(8) as pool:   # ask the providers for their lists at the same time
+        models = dict(zip(live_llm, pool.map(llm.list_models, live_llm)))
+        voices = dict(zip(live_tts, pool.map(tts.options, live_tts)))
+    writers = []
+    for p, (label, key_var, _base, fixed, _mode) in llm.PROVIDERS.items():
+        ids, err = models.get(p, ([], ''))
+        writers.append(dict(name=p, label=label, key_var=key_var, key_set=bool(key_var and os.environ.get(key_var)),
+                            key_mask=settings.masked(key_var) if key_var else '', key_src=settings.source(key_var, saved) if key_var else '',
+                            model_var=llm.model_var(p), model=os.environ.get(llm.model_var(p), ''), live=p in models,
+                            models=llm.rank(ids) if ids else [], error=err,
+                            auto=fixed or (llm.rank(ids)[0] if ids else '')))
+    services = []
+    for p, (label, _vars, _vv, _default) in tts.PROVIDERS.items():
+        opt = voices.get(p, {'voices': [], 'models': [], 'error': ''})
+        fields = [dict(var=v, label=l, kind=k, value='' if k == 'key' else os.environ.get(v, ''), set=bool(os.environ.get(v)),
+                       mask=settings.masked(v) if k == 'key' else '', src=settings.source(v, saved),
+                       options=opt['voices'] if k == 'voice' else opt['models'] if k == 'model' else [],
+                       hint=PLACEHOLDERS.get(v) or (tts.PROVIDERS[p][3] if k == 'voice' else '') or 'the best from the live list')
+                  for v, l, k in VOICE_FIELDS[p]]
+        services.append(dict(name=p, label=label, ready=tts.has_key(p), fields=fields, error=opt['error'],
+                             note='Uses the OpenAI key from the script writer list.' if p == 'openai' else
+                             'Pick the voice in each project\'s editor.' if p == 'elevenlabs' else ''))
+    return dict(writers=writers, services=services, eng=engines(), llm_choice=want_llm,
+                tts_choice=(os.environ.get('TTS_PROVIDER') or 'auto').lower(), language=os.environ.get('TTS_LANGUAGE', ''),
+                settings_path=settings.PATH)
+
+
+@app.get('/settings', response_class=HTMLResponse)
+def settings_page(request: Request):
+    return page(request, 'settings.html', **settings_view())
+
+
+@app.post('/settings')
+async def settings_save(request: Request):
+    form = await request.form()
+    check_csrf(request, form.get('csrf', ''))
+    problems = settings.update(dict(form))
+    return go('/settings', ' '.join(problems) if problems else 'Saved. New projects use these settings.', request)
+
 
 @app.get('/')
 def home():

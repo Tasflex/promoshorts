@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 import re
 import urllib.error
 import urllib.parse
@@ -20,7 +21,11 @@ from xml.sax.saxutils import escape
 import numpy as np
 
 RATE = 24000
-MODEL = os.environ.get('ELEVEN_MODEL', 'eleven_multilingual_v2')
+MODEL = 'eleven_multilingual_v2'      # ElevenLabs default; ELEVEN_MODEL picks another
+
+
+def eleven_model():
+    return os.environ.get('ELEVEN_MODEL', '').strip() or MODEL
 _voice_ids = {}
 
 
@@ -85,18 +90,22 @@ def sample(name):
     return path
 
 
-# name -> (label, key variable(s), voice variable, default voice)
+# name -> (label, key variable(s), voice variable, default voice or '' to pick from the live list)
 PROVIDERS = {
-    'elevenlabs': ('ElevenLabs', ('ELEVENLABS_API_KEY',), '', 'Brian (pick in the editor)'),
+    'elevenlabs': ('ElevenLabs', ('ELEVENLABS_API_KEY',), '', 'pick in the editor'),
     'openai': ('OpenAI', ('OPENAI_API_KEY',), 'OPENAI_VOICE', 'alloy'),
-    'google': ('Google Cloud', ('GOOGLE_TTS_API_KEY',), 'GOOGLE_VOICE', 'en-US-Neural2-D'),
+    'google': ('Google Cloud', ('GOOGLE_TTS_API_KEY',), 'GOOGLE_VOICE', ''),
     'azure': ('Azure Speech', ('AZURE_SPEECH_KEY', 'AZURE_SPEECH_REGION'), 'AZURE_VOICE', 'en-US-AndrewNeural'),
     'deepgram': ('Deepgram', ('DEEPGRAM_API_KEY',), 'DEEPGRAM_VOICE', 'aura-2-thalia-en'),
 }
+OPENAI_VOICES = ['alloy', 'ash', 'ballad', 'cedar', 'coral', 'echo', 'fable', 'marin', 'nova', 'onyx', 'sage', 'shimmer', 'verse']
 
 
-def _has(name):
+def has_key(name):
     return all(os.environ.get(v, '').strip() for v in PROVIDERS[name][1])
+
+
+_has = has_key
 
 
 def provider():
@@ -107,18 +116,107 @@ def provider():
     if want != 'auto':
         if want not in PROVIDERS:
             raise ValueError('TTS_PROVIDER must be auto, local or one of: ' + ', '.join(PROVIDERS))
-        return want if _has(want) else None
-    return next((p for p in PROVIDERS if _has(p)), None)
+        return want if has_key(want) else None
+    return next((p for p in PROVIDERS if has_key(p)), None)
+
+
+def language():
+    return (os.environ.get('TTS_LANGUAGE', '') or os.environ.get('GOOGLE_TTS_LANGUAGE', '')).strip() or 'en-US'
+
+
+def _get(url, headers):
+    req = urllib.request.Request(url, headers=dict({'User-Agent': 'promo-shorts'}, **headers))
+    with urllib.request.urlopen(req, timeout=10) as r:
+        return json.loads(r.read())
+
+
+_opts = {}
+
+
+def options(name):
+    """Live choices for a voice service: {'voices': [...], 'models': [...], 'error': ''}. Cached for 10 minutes."""
+    env = lambda k: os.environ.get(k, '').strip()  # noqa: E731
+    ck = (name, language(), hash(tuple(env(v) for v in PROVIDERS[name][1])))
+    hit = _opts.get(ck)
+    if hit and time.time() - hit[0] < (600 if not hit[1]['error'] else 60):
+        return hit[1]
+    out = {'voices': [], 'models': [], 'error': ''}
+    try:
+        if name == 'elevenlabs':
+            k = {'xi-api-key': env('ELEVENLABS_API_KEY')}
+            out['voices'] = sorted(v['name'] for v in _get('https://api.elevenlabs.io/v1/voices', k).get('voices', []))
+            out['models'] = [m['model_id'] for m in _get('https://api.elevenlabs.io/v1/models', k)
+                             if m.get('can_do_text_to_speech')]
+        elif name == 'openai':
+            rows = _get('https://api.openai.com/v1/models', {'Authorization': 'Bearer ' + env('OPENAI_API_KEY')}).get('data', [])
+            out['models'] = sorted((m['id'] for m in rows if 'tts' in m.get('id', '')), key=_tts_rank, reverse=True)
+            out['voices'] = list(OPENAI_VOICES)
+        elif name == 'google':
+            rows = _get('https://texttospeech.googleapis.com/v1/voices?' + urllib.parse.urlencode({'languageCode': language()}),
+                        {'X-Goog-Api-Key': env('GOOGLE_TTS_API_KEY')}).get('voices', [])
+            out['voices'] = sorted((v['name'] for v in rows), key=lambda n: ('Chirp3-HD' not in n, 'Chirp' not in n, n))
+        elif name == 'azure':
+            region = _azure_region()
+            rows = _get('https://%s.tts.speech.microsoft.com/cognitiveservices/voices/list' % region,
+                        {'Ocp-Apim-Subscription-Key': env('AZURE_SPEECH_KEY')})
+            lang = language().split('-')[0].lower()
+            out['voices'] = sorted(v['ShortName'] for v in rows if str(v.get('Locale', '')).lower().startswith(lang))
+        elif name == 'deepgram':
+            rows = _get('https://api.deepgram.com/v1/models', {'Authorization': 'Token ' + env('DEEPGRAM_API_KEY')}).get('tts', [])
+            lang = language().split('-')[0].lower()
+            out['voices'] = sorted({m.get('canonical_name') for m in rows if m.get('canonical_name')
+                                    and any(str(x).lower().startswith(lang) for x in (m.get('languages') or [lang]))})
+    except urllib.error.HTTPError as e:
+        out['error'] = 'HTTP %d%s' % (e.code, ' (check the key)' if e.code in (401, 403) else '')
+    except Exception as e:  # offline, DNS, unexpected reply
+        out['error'] = type(e).__name__
+    _opts[ck] = (time.time(), out)
+    return out
+
+
+def _tts_rank(mid):
+    """Newer speech models first: gpt-*-tts over tts-1-hd over tts-1, undated aliases over snapshots."""
+    return ('gpt' in mid, 'hd' in mid, re.sub(r'\D', '', mid.split('-20')[0]), not re.search(r'20\d{2}', mid))
+
+
+def openai_tts_model():
+    chosen = os.environ.get('OPENAI_TTS_MODEL', '').strip()
+    if chosen:
+        return chosen
+    models = options('openai')['models']
+    return models[0] if models else 'gpt-4o-mini-tts'
 
 
 def voice_name(name):
-    return os.environ.get(PROVIDERS[name][2], '').strip() or PROVIDERS[name][3] if PROVIDERS[name][2] else ''
+    """The voice for a service: the user's choice, else the default, else the best of the live list."""
+    var, default = PROVIDERS[name][2], PROVIDERS[name][3]
+    if not var:
+        return ''
+    chosen = os.environ.get(var, '').strip() or default
+    if chosen:
+        return chosen
+    voices = options(name)['voices']
+    if not voices:
+        raise RuntimeError('Could not list %s voices (%s): choose a voice in Settings.' % (PROVIDERS[name][0], options(name)['error']))
+    return voices[0]
 
 
 def describe():
-    """('OpenAI', 'alloy') for the active voice service, or None for the local voice."""
+    """('OpenAI', 'alloy') for the active voice service, or None for the local voice. Never raises for a missing voice."""
     p = provider()
-    return (PROVIDERS[p][0], voice_name(p) or PROVIDERS[p][3]) if p else None
+    if not p:
+        return None
+    try:
+        return PROVIDERS[p][0], voice_name(p) or PROVIDERS[p][3]
+    except RuntimeError:
+        return PROVIDERS[p][0], 'no voice yet: choose one in Settings'
+
+
+def _azure_region():
+    region = os.environ.get('AZURE_SPEECH_REGION', '').strip().lower()
+    if not re.fullmatch(r'[a-z0-9]+', region):
+        raise RuntimeError('AZURE_SPEECH_REGION should look like eastus or westeurope')
+    return region
 
 
 def _post(url, body, headers, label):
@@ -135,17 +233,17 @@ def _synth(name, text, voice, prev, nxt):
     """Raw int16 mono PCM at RATE from a voice service."""
     env = os.environ.get
     if name == 'elevenlabs':
-        body = {'text': text, 'model_id': MODEL, 'previous_text': prev, 'next_text': nxt,
+        body = {'text': text, 'model_id': eleven_model(), 'previous_text': prev, 'next_text': nxt,
                 'voice_settings': {'stability': 0.5, 'similarity_boost': 0.8, 'style': 0.15, 'use_speaker_boost': True}}
         return _eleven('/v1/text-to-speech/%s?output_format=pcm_%d' % (voice, RATE), env('ELEVENLABS_API_KEY'), 'POST', body)
     if name == 'openai':   # response_format pcm is 24 kHz, 16-bit, mono
-        body = {'model': env('OPENAI_TTS_MODEL', 'gpt-4o-mini-tts'), 'voice': voice, 'input': text, 'response_format': 'pcm'}
+        body = {'model': openai_tts_model(), 'voice': voice, 'input': text, 'response_format': 'pcm'}
         if env('OPENAI_TTS_INSTRUCTIONS'):
             body['instructions'] = env('OPENAI_TTS_INSTRUCTIONS')
         return _post('https://api.openai.com/v1/audio/speech', body,
                      {'Authorization': 'Bearer ' + env('OPENAI_API_KEY'), 'Content-Type': 'application/json'}, 'OpenAI')
     if name == 'google':
-        lang = env('GOOGLE_TTS_LANGUAGE') or '-'.join(voice.split('-')[:2]) or 'en-US'
+        lang = '-'.join(voice.split('-')[:2]) if re.match(r'^[a-z]{2,3}-[A-Z]{2}-', voice) else language()
         body = {'input': {'text': text}, 'voice': {'languageCode': lang, 'name': voice},
                 'audioConfig': {'audioEncoding': 'LINEAR16', 'sampleRateHertz': RATE}}
         out = json.loads(_post('https://texttospeech.googleapis.com/v1/text:synthesize', body,
@@ -153,11 +251,9 @@ def _synth(name, text, voice, prev, nxt):
         wav = base64.b64decode(out['audioContent'])
         return wav[44:] if wav[:4] == b'RIFF' else wav          # LINEAR16 comes back as a WAV file
     if name == 'azure':
-        region = env('AZURE_SPEECH_REGION', '').strip().lower()
-        if not re.fullmatch(r'[a-z0-9]+', region):
-            raise RuntimeError('AZURE_SPEECH_REGION should look like eastus or westeurope')
-        ssml = ("<speak version='1.0' xml:lang='en-US'><voice name='%s'>%s</voice></speak>"
-                % (escape(voice, {"'": '&apos;'}), escape(text)))
+        region = _azure_region()
+        ssml = ("<speak version='1.0' xml:lang='%s'><voice name='%s'>%s</voice></speak>"
+                % (escape(language(), {"'": '&apos;'}), escape(voice, {"'": '&apos;'}), escape(text)))
         return _post('https://%s.tts.speech.microsoft.com/cognitiveservices/v1' % region, ssml.encode(),
                      {'Ocp-Apim-Subscription-Key': env('AZURE_SPEECH_KEY'), 'Content-Type': 'application/ssml+xml',
                       'X-Microsoft-OutputFormat': 'raw-24khz-16bit-mono-pcm'}, 'Azure')
@@ -176,10 +272,10 @@ def line(text, voice='Brian', prev='', nxt='', free=False):
     if name:
         if name == 'elevenlabs':
             vid, tag = voice_id(voice, os.environ['ELEVENLABS_API_KEY']), '11|'
-            h = hashlib.md5((tag + vid + MODEL + text).encode()).hexdigest()[:16]   # same cache names as before
+            h = hashlib.md5((tag + vid + eleven_model() + text).encode()).hexdigest()[:16]   # same cache names as before
         else:
             vid = voice_name(name)
-            h = hashlib.md5(('%s|%s|%s|%s' % (name, vid, os.environ.get('OPENAI_TTS_MODEL', '') if name == 'openai' else '',
+            h = hashlib.md5(('%s|%s|%s|%s' % (name, vid, openai_tts_model() if name == 'openai' else '',
                                               text)).encode()).hexdigest()[:16]
         path = os.path.join(d, h + '.pcm')
         billed = 0

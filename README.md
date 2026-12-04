@@ -30,41 +30,40 @@ Open http://localhost:8000 and paste a website.
 
 ## Your keys
 
-All keys are optional, and you only need one of each kind. The studio uses the first one it finds (in the order
-below), or the one you choose with `LLM_PROVIDER` / `TTS_PROVIDER`. The dashboard shows which ones are active.
+Open **Settings** in the studio, paste a key and press Save. That's all. Every key is optional and you only need one
+of each kind. Keys are saved on your computer in `data/settings.json` (readable only by you) and are only sent to the
+provider they belong to. You can also put them in `.env` instead (see `.env.example`); Settings wins if both are set.
 
 **Script writer** (writes the script from the site's own copy; without one you get a rough draft built from the
-site's headings):
+site's headings): Anthropic Claude, OpenAI, Google Gemini, Mistral, Groq, DeepSeek, OpenRouter (hundreds of models
+with one key), or Ollama for free local models.
 
-| Provider | Key | Default model |
-|---|---|---|
-| Anthropic Claude | `ANTHROPIC_API_KEY` | `claude-opus-5-5` |
-| OpenAI | `OPENAI_API_KEY` | `gpt-4.1` |
-| Google Gemini | `GEMINI_API_KEY` | `gemini-2.5-flash` |
-| Mistral | `MISTRAL_API_KEY` | `mistral-large-latest` |
-| Groq | `GROQ_API_KEY` | `llama-3.3-70b-versatile` |
-| DeepSeek | `DEEPSEEK_API_KEY` | `deepseek-chat` |
-| OpenRouter (hundreds of models) | `OPENROUTER_API_KEY` | `openrouter/auto` |
-| Ollama (local, free, no key) | set `LLM_PROVIDER=ollama` | `llama3.1` |
-
-Set `LLM_MODEL` to use another model from your provider. `LLM_BASE_URL` points any of the OpenAI-style providers
-at a compatible server (for example LM Studio or vLLM). Big models write noticeably better scripts than small ones.
+**You choose the model.** Once a key is saved, the model box lists the models your key can use, straight from the
+provider, so new models show up and retired ones disappear without updating the studio. Pick any of them or type
+a name. Leave it blank and the studio takes the newest full-size chat model from that list (Claude defaults to
+`claude-opus-5-5`, OpenRouter to `openrouter/auto`). Bigger models write noticeably better scripts.
 
 **Voice** (narration; without one your computer's built-in voice is used: macOS `say`, or `espeak-ng` on Linux):
+ElevenLabs (pick the voice per project in the editor), OpenAI, Google Cloud Text-to-Speech, Azure Speech or Deepgram.
+Voices and voice models are listed live from the provider in the same way. One OpenAI key covers both the script
+and the voice.
 
-| Provider | Key | Voice setting (default) |
-|---|---|---|
-| ElevenLabs | `ELEVENLABS_API_KEY` | pick from 10 voices in the editor |
-| OpenAI | `OPENAI_API_KEY` | `OPENAI_VOICE` (`alloy`) |
-| Google Cloud Text-to-Speech | `GOOGLE_TTS_API_KEY` | `GOOGLE_VOICE` (`en-US-Neural2-D`) |
-| Azure Speech | `AZURE_SPEECH_KEY` + `AZURE_SPEECH_REGION` | `AZURE_VOICE` (`en-US-AndrewNeural`) |
-| Deepgram | `DEEPGRAM_API_KEY` | `DEEPGRAM_VOICE` (`aura-2-thalia-en`) |
+"Use" at the top of each section picks a provider explicitly; otherwise the first one with a key is used. Narration
+is cached per line, so a re-render only pays for the lines you changed.
 
-One OpenAI key covers both the script and the voice. To mix, say Gemini for scripts and the free local voice, set
-`GEMINI_API_KEY` and `TTS_PROVIDER=local`.
+<details><summary>The same settings as <code>.env</code> names</summary>
 
-Keys stay in your `.env` and are only sent to the provider they belong to. Narration is cached per line, so a
-re-render only pays for the lines you changed.
+| Setting | Names |
+|---|---|
+| Script writer to use | `LLM_PROVIDER` = `auto`, `none`, `anthropic`, `openai`, `gemini`, `mistral`, `groq`, `deepseek`, `openrouter`, `ollama` |
+| Keys | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `MISTRAL_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY` |
+| Models | `ANTHROPIC_MODEL`, `OPENAI_MODEL`, `GEMINI_MODEL`, ... (`<PROVIDER>_MODEL`), or `LLM_MODEL` for any |
+| Compatible server | `LLM_BASE_URL` (LM Studio, vLLM, ...: any OpenAI-style server) |
+| Voice to use | `TTS_PROVIDER` = `auto`, `local`, `elevenlabs`, `openai`, `google`, `azure`, `deepgram`; `TTS_LANGUAGE` (default `en-US`) |
+| Voice keys | `ELEVENLABS_API_KEY`, `GOOGLE_TTS_API_KEY`, `AZURE_SPEECH_KEY` + `AZURE_SPEECH_REGION`, `DEEPGRAM_API_KEY` (OpenAI uses `OPENAI_API_KEY`) |
+| Voices and models | `ELEVEN_MODEL`, `OPENAI_VOICE`, `OPENAI_TTS_MODEL`, `OPENAI_TTS_INSTRUCTIONS`, `GOOGLE_VOICE`, `AZURE_VOICE`, `DEEPGRAM_VOICE` |
+
+</details>
 
 **Optional: website screenshots.** `.venv/bin/pip install playwright` then `.venv/bin/python -m playwright install
 chromium` (on Linux also `install-deps chromium`). New projects then get a phone-size screenshot of the homepage

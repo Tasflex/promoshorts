@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% block title %}Settings · {{ app_name }} studio{% endblock %}
+{% block body %}
+<div class="container page settings">
+  <h2>Settings</h2>
+  <p class="muted">Add your own keys and choose the models. Everything is optional: without a script writer you get a
+    rough draft, and without a voice service your computer's built-in voice is used.</p>
+  <div class="notice engines{{ ' ok' if eng.writer and eng.voice and not eng.problems else '' }}">
+    <div>
+      {% for p in eng.problems %}<b>Check your settings:</b> {{ p }}<br>{% endfor %}
+      <b>Now using:</b> {{ eng.writer[0] ~ ' (' ~ eng.writer[1] ~ ')' if eng.writer else 'the draft script' }}
+      · {{ eng.voice[0] ~ ' (' ~ eng.voice[1] ~ ')' if eng.voice else "your computer's voice" }}
+    </div>
+  </div>
+
+  <form method="post" action="/settings" autocomplete="off">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+
+    <section class="card">
+      <h3>Script writer</h3>
+      <p class="sub">The AI that writes each video's script from the website.</p>
+      <label>Use
+        <select name="LLM_PROVIDER">
+          <option value="auto" {{ 'selected' if llm_choice == 'auto' }}>Automatic: the first provider below with a key</option>
+          {% for w in writers %}<option value="{{ w.name }}" {{ 'selected' if llm_choice == w.name }}>{{ w.label }}</option>{% endfor %}
+          <option value="none" {{ 'selected' if llm_choice == 'none' }}>None: always use the draft script</option>
+        </select>
+      </label>
+      <div class="providers">
+        {% for w in writers %}
+        <div class="provider{{ ' ready' if w.key_set or w.live }}">
+          <div class="provider-name">{{ w.label }}
+            {% if w.key_set %}<span class="tag claude">key {{ w.key_mask }}{% if w.key_src == '.env' %} · from .env{% endif %}</span>{% endif %}
+          </div>
+          {% if w.key_var %}
+          <label>API key <span class="muted">({{ w.key_var }})</span>
+            <input type="password" name="{{ w.key_var }}" placeholder="{{ 'Paste a new key to replace it' if w.key_set else 'Paste your key' }}" spellcheck="false">
+          </label>
+          {% if w.key_src == 'settings' %}<label class="check"><input type="checkbox" name="clear_{{ w.key_var }}" value="1"> Remove this key</label>{% endif %}
+          {% else %}
+          <p class="sub">Runs models on your own computer with <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a>. No key: choose it under "Use" above.</p>
+          {% endif %}
+          <label>Model <span class="muted">(blank = {{ w.auto or 'the newest from your list' }})</span>
+            <input name="{{ w.model_var }}" value="{{ w.model }}" list="m-{{ w.name }}" placeholder="{{ w.auto or ('Choose Ollama under Use to see your models' if not w.key_var else 'Save a key to see your models') }}" spellcheck="false">
+            <datalist id="m-{{ w.name }}">{% for m in w.models %}<option value="{{ m }}">{% endfor %}</datalist>
+          </label>
+          {% if w.live %}
+          <p class="hint">{% if w.models %}{{ w.models | length }} models available to your key: type to search, or pick any.{% else %}Could not load the model list ({{ w.error }}).{% endif %}</p>
+          {% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+
+    <section class="card">
+      <h3>Voice</h3>
+      <p class="sub">The service that reads the script out loud.</p>
+      <div class="row2">
+        <label>Use
+          <select name="TTS_PROVIDER">
+            <option value="auto" {{ 'selected' if tts_choice == 'auto' }}>Automatic: the first service below with a key</option>
+            {% for v in services %}<option value="{{ v.name }}" {{ 'selected' if tts_choice == v.name }}>{{ v.label }}</option>{% endfor %}
+            <option value="local" {{ 'selected' if tts_choice == 'local' }}>My computer's built-in voice (free)</option>
+          </select>
+        </label>
+        <label>Language <span class="muted">(for voice lists)</span>
+          <input name="TTS_LANGUAGE" value="{{ language }}" placeholder="en-US" spellcheck="false">
+        </label>
+      </div>
+      <div class="providers">
+        {% for v in services %}
+        <div class="provider{{ ' ready' if v.ready }}">
+          <div class="provider-name">{{ v.label }}</div>
+          {% if v.note %}<p class="sub">{{ v.note }}</p>{% endif %}
+          {% for f in v.fields %}
+            {% if f.kind == 'key' %}
+            <label>{{ f.label }} <span class="muted">({{ f.var }})</span>
+              {% if f.set %}<span class="tag claude">{{ f.mask }}{% if f.src == '.env' %} · from .env{% endif %}</span>{% endif %}
+              <input type="password" name="{{ f.var }}" placeholder="{{ 'Paste a new key to replace it' if f.set else 'Paste your key' }}" spellcheck="false">
+            </label>
+            {% if f.src == 'settings' %}<label class="check"><input type="checkbox" name="clear_{{ f.var }}" value="1"> Remove this key</label>{% endif %}
+            {% else %}
+            <label>{{ f.label }}
+              <input name="{{ f.var }}" value="{{ f.value }}" {% if f.options %}list="o-{{ f.var }}"{% endif %} spellcheck="false"
+                     placeholder="{{ f.options[0] if f.options and f.kind != 'text' else f.hint }}">
+              {% if f.options %}<datalist id="o-{{ f.var }}">{% for o in f.options %}<option value="{{ o }}">{% endfor %}</datalist>{% endif %}
+            </label>
+            {% endif %}
+          {% endfor %}
+          {% if v.ready %}
+          <p class="hint">{% if v.error %}Could not load the lists ({{ v.error }}).{% elif v.fields | selectattr('options') | list %}Lists come live from {{ v.label }}: type to search.{% endif %}</p>
+          {% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+
+    <div class="save-bar"><button class="btn">Save settings</button>
+      <span class="muted">Saved on this computer in <code>{{ settings_path }}</code>, which only you can read. They take priority over <code>.env</code>.</span></div>
+  </form>
+</div>
+{% endblock %}
