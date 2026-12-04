@@ -2,14 +2,17 @@
 {% block title %}Projects · {{ app_name }} studio{% endblock %}
 {% block body %}
 <div class="container page">
-  {% if not ai_on or not voice_on %}
-  <div class="notice">
+  <div class="notice engines{{ ' ok' if eng.writer and eng.voice and not eng.problems else '' }}">
     <div>
-      {% if not ai_on %}<b>No Anthropic key yet:</b> scripts are drafted by simple rules. Add <code>ANTHROPIC_API_KEY</code> to <code>.env</code> for AI-written scripts.<br>{% endif %}
-      {% if not voice_on %}<b>No ElevenLabs key yet:</b> the voice-over uses your computer's built-in voice. Add <code>ELEVENLABS_API_KEY</code> for natural voices.{% endif %}
+      {% for p in eng.problems %}<b>Check your .env:</b> {{ p }}<br>{% endfor %}
+      <b>Script writer:</b>
+      {% if eng.writer %}{{ eng.writer[0] }} <span class="muted">({{ eng.writer[1] }})</span>
+      {% else %}none yet, so scripts are drafted by simple rules. Add a key for any of {{ eng.writers | join(', ') }} to <code>.env</code> (see <code>.env.example</code>), for example <code>ANTHROPIC_API_KEY</code>, <code>OPENAI_API_KEY</code> or <code>GEMINI_API_KEY</code>.{% endif %}<br>
+      <b>Voice:</b>
+      {% if eng.voice %}{{ eng.voice[0] }} <span class="muted">({{ eng.voice[1] }})</span>
+      {% else %}your computer's built-in voice. For natural voices add a key for any of {{ eng.voices | join(', ') }}, for example <code>ELEVENLABS_API_KEY</code> or <code>DEEPGRAM_API_KEY</code>.{% endif %}
     </div>
   </div>
-  {% endif %}
   <div class="new-video{{ '' if projects else ' solo' }}">
     <div>
       <span class="eyebrow">New video</span>

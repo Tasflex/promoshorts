@@ -42,5 +42,3 @@ def _secret():
 
 
 SECRET_KEY = os.environ.get('SECRET_KEY') or _secret()
-ELEVENLABS = bool(os.environ.get('ELEVENLABS_API_KEY'))
-ANTHROPIC = bool(os.environ.get('ANTHROPIC_API_KEY') or os.environ.get('ANTHROPIC_AUTH_TOKEN'))

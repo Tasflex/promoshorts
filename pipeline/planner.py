@@ -1,19 +1,17 @@
 """Turn a scraped site into a video plan.
 
-With Anthropic credentials (ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN) Claude writes the script and fills
-the scene templates through a strict JSON schema. Without them a rule-based draft is built from the site's
+With a script-writer key (Anthropic, OpenAI, Gemini, Mistral, Groq, DeepSeek, OpenRouter or a local Ollama model,
+see pipeline/llm.py) the AI writes the script and fills the scene templates through a strict JSON schema. Without them a rule-based draft is built from the site's
 own headings so the product still works end to end (the user edits it before rendering).
 """
-import json
 import os
 import re
 
 from engine.looks import LOOKS, LOOK_DOCS, DEFAULT as DEFAULT_LOOK
 from engine.templates import NEEDS, TEMPLATES, TEMPLATE_DOCS
 from engine.tts import estimate_seconds
+from . import llm
 from .scrape import as_prompt_text
-
-MODEL = os.environ.get('PLANNER_MODEL', 'claude-opus-5-5')
 
 _str = {'type': 'string'}
 _strs = {'type': 'array', 'items': {'type': 'string'}}
@@ -64,33 +62,13 @@ Templates:
 """ + '\n'.join('- %s: %s' % (k, v) for k, v in TEMPLATE_DOCS.items())
 
 
-def _have_credentials():
-    return bool(os.environ.get('ANTHROPIC_API_KEY') or os.environ.get('ANTHROPIC_AUTH_TOKEN'))
-
-
-def plan_with_claude(site, seconds=40, audience=''):
-    import anthropic
-    client = anthropic.Anthropic()
+def plan_with_ai(site, seconds=40, audience=''):
     words = int(seconds * 2.4)
     shot = ('A screenshot of the homepage is available: use site_tour once, usually right after brand_intro.'
             if site.get('shot') else 'No screenshot is available: do not use site_tour.')
     user = ('Write a %d-second video (about %d spoken words in total across all scenes).\n%s\n%s\n\nWebsite text:\n\n%s'
             % (seconds, words, ('Target viewer: ' + audience) if audience else '', shot, as_prompt_text(site)))
-    resp = client.beta.messages.create(
-        model=MODEL,
-        max_tokens=16000,
-        betas=['server-side-fallback-2026-07-01'],
-        fallbacks='default',
-        output_config={'effort': 'medium', 'format': {'type': 'json_schema', 'schema': PLAN_SCHEMA}},
-        system=SYSTEM,
-        messages=[{'role': 'user', 'content': user}],
-    )
-    if resp.stop_reason == 'refusal':
-        raise RuntimeError('The planner declined this site.')
-    if resp.stop_reason == 'max_tokens':
-        raise RuntimeError('The planner ran out of room; try a shorter video.')
-    text = ''.join(b.text for b in resp.content if b.type == 'text')
-    return json.loads(text), {'input_tokens': resp.usage.input_tokens, 'output_tokens': resp.usage.output_tokens}
+    return llm.complete_json(SYSTEM, user, PLAN_SCHEMA)
 
 
 def _short(s, n=60):
@@ -180,12 +158,12 @@ def estimated_seconds(plan):
 
 def build_plan(site, seconds=40, audience=''):
     raw = None
-    if _have_credentials():
+    if llm.provider():
         try:
-            raw, usage = plan_with_claude(site, seconds, audience)
-            source = 'claude'
+            raw, usage, name = plan_with_ai(site, seconds, audience)
+            source = 'claude' if name == 'anthropic' else name
         except Exception as e:  # bad key, outage, rate limit: still give the user a draft to edit
-            print('Claude planner failed, using the draft planner instead: %s' % type(e).__name__)
+            print('AI planner failed, using the draft planner instead: %s: %s' % (type(e).__name__, str(e)[:200]))
     if raw is None:
         raw, usage = plan_heuristic(site, seconds, audience)
         source = 'draft'

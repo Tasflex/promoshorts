@@ -22,7 +22,7 @@ Needs Python 3.9+ and macOS or Linux (on Windows, use WSL).
 git clone https://github.com/Tasflex/promoshorts.git && cd promoshorts
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-cp .env.example .env        # add your keys (both optional, see below)
+cp .env.example .env        # add your keys (all optional, see below)
 .venv/bin/uvicorn studio.main:app --port 8000
 ```
 
@@ -30,12 +30,40 @@ Open http://localhost:8000 and paste a website.
 
 ## Your keys
 
-| Key | What it does | Without it |
-|---|---|---|
-| `ANTHROPIC_API_KEY` | Claude writes the script from the site's own copy | A rough draft built from the site's headings |
-| `ELEVENLABS_API_KEY` | Natural narration; the editor lets you hear and pick from 10 voices | Your computer's built-in voice (macOS `say`, or `espeak` on Linux) |
+All keys are optional, and you only need one of each kind. The studio uses the first one it finds (in the order
+below), or the one you choose with `LLM_PROVIDER` / `TTS_PROVIDER`. The dashboard shows which ones are active.
 
-Keys stay in your `.env` and are only sent to Anthropic and ElevenLabs. Narration is cached per line, so a
+**Script writer** (writes the script from the site's own copy; without one you get a rough draft built from the
+site's headings):
+
+| Provider | Key | Default model |
+|---|---|---|
+| Anthropic Claude | `ANTHROPIC_API_KEY` | `claude-opus-5-5` |
+| OpenAI | `OPENAI_API_KEY` | `gpt-4.1` |
+| Google Gemini | `GEMINI_API_KEY` | `gemini-2.5-flash` |
+| Mistral | `MISTRAL_API_KEY` | `mistral-large-latest` |
+| Groq | `GROQ_API_KEY` | `llama-3.3-70b-versatile` |
+| DeepSeek | `DEEPSEEK_API_KEY` | `deepseek-chat` |
+| OpenRouter (hundreds of models) | `OPENROUTER_API_KEY` | `openrouter/auto` |
+| Ollama (local, free, no key) | set `LLM_PROVIDER=ollama` | `llama3.1` |
+
+Set `LLM_MODEL` to use another model from your provider. `LLM_BASE_URL` points any of the OpenAI-style providers
+at a compatible server (for example LM Studio or vLLM). Big models write noticeably better scripts than small ones.
+
+**Voice** (narration; without one your computer's built-in voice is used: macOS `say`, or `espeak-ng` on Linux):
+
+| Provider | Key | Voice setting (default) |
+|---|---|---|
+| ElevenLabs | `ELEVENLABS_API_KEY` | pick from 10 voices in the editor |
+| OpenAI | `OPENAI_API_KEY` | `OPENAI_VOICE` (`alloy`) |
+| Google Cloud Text-to-Speech | `GOOGLE_TTS_API_KEY` | `GOOGLE_VOICE` (`en-US-Neural2-D`) |
+| Azure Speech | `AZURE_SPEECH_KEY` + `AZURE_SPEECH_REGION` | `AZURE_VOICE` (`en-US-AndrewNeural`) |
+| Deepgram | `DEEPGRAM_API_KEY` | `DEEPGRAM_VOICE` (`aura-2-thalia-en`) |
+
+One OpenAI key covers both the script and the voice. To mix, say Gemini for scripts and the free local voice, set
+`GEMINI_API_KEY` and `TTS_PROVIDER=local`.
+
+Keys stay in your `.env` and are only sent to the provider they belong to. Narration is cached per line, so a
 re-render only pays for the lines you changed.
 
 **Optional: website screenshots.** `.venv/bin/pip install playwright` then `.venv/bin/python -m playwright install
@@ -46,10 +74,10 @@ for the `site_tour` scene, and sites built with JavaScript are read as the brows
 
 1. **Read** (`pipeline/scrape.py`, `pipeline/site.py`): the homepage plus pricing, features and about pages: copy,
    buttons, brand colours and logo. Internal and private network addresses are blocked, redirects included.
-2. **Plan** (`pipeline/planner.py`): Claude writes the script as structured JSON that fills fixed scene templates,
+2. **Plan** (`pipeline/planner.py`, `pipeline/llm.py`): the AI writes the script as structured JSON that fills fixed scene templates,
    using only facts from the site.
 3. **Edit** (`studio/`): a storyboard editor with still previews of every scene and the cover.
-4. **Render** (`engine/`): Skia animation, narration, word-highlighted captions and ffmpeg encoding.
+4. **Render** (`engine/`, voices in `engine/tts.py`): Skia animation, narration, word-highlighted captions and ffmpeg encoding.
 
 Looks: `clean`, `bold`, `dark`, `editorial`, `playful` (`engine/looks.py`). Each keeps the brand's colours but
 changes the type, background, cards, captions, transitions and cover. Fonts are bundled in `engine/fonts`

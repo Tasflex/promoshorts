@@ -665,3 +665,5 @@ section.band.blog-list { padding-top: 36px; }
 .studio-project form { position: absolute; top: 10px; right: 12px; margin: 0; }
 .studio-project button.link { background: none; border: 0; padding: 2px 4px; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
 .studio-project button.link:hover { color: #D6342C; }
+.notice.engines { line-height: 1.7; }
+.notice.engines.ok { background: #F6F7F9; border-color: #E6E8EC; }

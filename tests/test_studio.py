@@ -6,12 +6,21 @@ import tempfile
 import unittest
 
 os.environ['DATA_DIR'] = tempfile.mkdtemp()
-os.environ.pop('ANTHROPIC_API_KEY', None)
-os.environ.pop('ELEVENLABS_API_KEY', None)
+os.environ['AUDIO_CACHE'] = tempfile.mkdtemp()
+for _k in ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'MISTRAL_API_KEY', 'GROQ_API_KEY',
+           'DEEPSEEK_API_KEY', 'OPENROUTER_API_KEY', 'ELEVENLABS_API_KEY', 'GOOGLE_TTS_API_KEY', 'AZURE_SPEECH_KEY',
+           'AZURE_SPEECH_REGION', 'DEEPGRAM_API_KEY', 'LLM_PROVIDER', 'TTS_PROVIDER', 'LLM_MODEL', 'LLM_BASE_URL'):
+    os.environ.pop(_k, None)
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from pipeline import editor  # noqa: E402
+import base64  # noqa: E402
+import io  # noqa: E402
+import struct  # noqa: E402
+from unittest import mock  # noqa: E402
+
+from engine import tts  # noqa: E402
+from pipeline import editor, llm, planner  # noqa: E402
 from pipeline.scrape import UnsafeURL, check_url  # noqa: E402
 from studio import db, main, worker  # noqa: E402
 
@@ -66,8 +75,15 @@ class Studio(unittest.TestCase):
         self.assertEqual(r.headers['location'], '/dashboard')
         html = self.c.get('/dashboard').text
         self.assertIn('Make your first video', html)
-        self.assertIn('ANTHROPIC_API_KEY', html)
-        self.assertIn('ELEVENLABS_API_KEY', html)
+        for hint in ('ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'ELEVENLABS_API_KEY', 'Deepgram'):
+            self.assertIn(hint, html)
+        with mock.patch.dict(os.environ, {'GROQ_API_KEY': 'g', 'DEEPGRAM_API_KEY': 'd'}):
+            html = self.c.get('/dashboard').text
+            self.assertIn('Groq', html)
+            self.assertIn('aura-2-thalia-en', html)
+            self.assertNotIn('GEMINI_API_KEY', html)
+        with mock.patch.dict(os.environ, {'LLM_PROVIDER': 'nope'}):
+            self.assertIn('LLM_PROVIDER must be', self.c.get('/dashboard').text)
 
     def test_only_local_host_names(self):
         other = TestClient(main.app, base_url='http://evil.test')
@@ -120,3 +136,136 @@ class Studio(unittest.TestCase):
             r = self.c.get(path)
             self.assertEqual(r.status_code, 200, path)
             self.assertGreater(len(r.content), 1000)
+
+
+class FakeHTTP:
+    """Stands in for urllib.request.urlopen and records each request."""
+    def __init__(self, reply):
+        self.reply, self.seen = reply, []
+
+    def __call__(self, req, timeout=None):
+        self.seen.append(req)
+        body = self.reply(req) if callable(self.reply) else self.reply
+        return io.BytesIO(body if isinstance(body, bytes) else json.dumps(body).encode())
+
+    @property
+    def last(self):
+        r = self.seen[-1]
+        return r.full_url, {k.lower(): v for k, v in r.header_items()}, r.data
+
+
+PLAN = json.loads(demo())
+
+
+class ScriptWriters(unittest.TestCase):
+    def test_auto_order_and_choice(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            self.assertIsNone(llm.provider())
+        with mock.patch.dict(os.environ, {'GEMINI_API_KEY': 'x', 'DEEPSEEK_API_KEY': 'y'}):
+            self.assertEqual(llm.provider(), 'gemini')
+            self.assertEqual(llm.describe(), ('Google Gemini', 'gemini-2.5-flash'))
+        with mock.patch.dict(os.environ, {'GEMINI_API_KEY': 'x', 'LLM_PROVIDER': 'deepseek'}):
+            self.assertIsNone(llm.provider())          # chosen, but its key is missing
+        with mock.patch.dict(os.environ, {'LLM_PROVIDER': 'ollama', 'LLM_MODEL': 'qwen3'}):
+            self.assertEqual(llm.describe(), ('Ollama (local)', 'qwen3'))
+        with mock.patch.dict(os.environ, {'OPENAI_API_KEY': 'x', 'LLM_PROVIDER': 'none'}):
+            self.assertIsNone(llm.provider())
+
+    def test_openai_style_requests(self):
+        reply = {'choices': [{'finish_reason': 'stop', 'message': {'content': '```json\n' + json.dumps(PLAN) + '\n```'}}],
+                 'usage': {'prompt_tokens': 10, 'completion_tokens': 20}}
+        cases = {'openai': ('OPENAI_API_KEY', 'https://api.openai.com/v1/chat/completions', 'json_schema'),
+                 'gemini': ('GEMINI_API_KEY', 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', 'json_schema'),
+                 'mistral': ('MISTRAL_API_KEY', 'https://api.mistral.ai/v1/chat/completions', 'json_object'),
+                 'groq': ('GROQ_API_KEY', 'https://api.groq.com/openai/v1/chat/completions', 'json_object'),
+                 'deepseek': ('DEEPSEEK_API_KEY', 'https://api.deepseek.com/v1/chat/completions', 'json_object'),
+                 'openrouter': ('OPENROUTER_API_KEY', 'https://openrouter.ai/api/v1/chat/completions', 'json_object')}
+        for name, (var, url, fmt) in cases.items():
+            http = FakeHTTP(reply)
+            with mock.patch.dict(os.environ, {var: 'key-' + name}), mock.patch('urllib.request.urlopen', http):
+                data, usage, used = llm.complete_json('system', 'user', planner.PLAN_SCHEMA)
+            got_url, headers, body = http.last
+            body = json.loads(body)
+            self.assertEqual((used, got_url, headers['authorization']), (name, url, 'Bearer key-' + name))
+            self.assertEqual(body['model'], llm.PROVIDERS[name][3])
+            self.assertEqual(body['response_format']['type'], fmt)
+            self.assertEqual(fmt == 'json_object', 'JSON schema' in body['messages'][0]['content'], name)
+            self.assertEqual((data['beats'][0]['template'], usage['output_tokens']), (PLAN['beats'][0]['template'], 20))
+
+    def test_local_ollama_has_no_key(self):
+        http = FakeHTTP({'choices': [{'message': {'content': 'Here you go: ' + json.dumps(PLAN)}}]})
+        with mock.patch.dict(os.environ, {'LLM_PROVIDER': 'ollama'}), mock.patch('urllib.request.urlopen', http):
+            llm.complete_json('s', 'u', planner.PLAN_SCHEMA)
+        url, headers, _ = http.last
+        self.assertEqual(url, 'http://localhost:11434/v1/chat/completions')
+        self.assertNotIn('authorization', headers)
+
+    def test_planner_uses_provider_and_falls_back(self):
+        site = {'name': 'Ledgerly', 'url': 'https://ledgerly.test', 'host': 'ledgerly.test', 'title': 'Ledgerly', 'description': 'Books.',
+                'headings': ['Bookkeeping'], 'buttons': ['Start'], 'texts': ['a', 'b'], 'colors': {}, 'logo': None}
+        reply = {'choices': [{'message': {'content': json.dumps(PLAN)}}]}
+        with mock.patch.dict(os.environ, {'MISTRAL_API_KEY': 'm'}), mock.patch('urllib.request.urlopen', FakeHTTP(reply)), \
+                mock.patch.object(planner, 'as_prompt_text', lambda s: 'site text'):
+            self.assertEqual(planner.build_plan(site)['planner'], 'mistral')
+
+        def boom(req):
+            raise OSError('down')
+        with mock.patch.dict(os.environ, {'MISTRAL_API_KEY': 'm'}), mock.patch('urllib.request.urlopen', FakeHTTP(boom)), \
+                mock.patch.object(planner, 'as_prompt_text', lambda s: 'site text'), mock.patch.object(planner, 'plan_heuristic',
+                                                                                                     lambda *a: (PLAN, {})):
+            self.assertEqual(planner.build_plan(site)['planner'], 'draft')
+
+
+def wav(pcm):
+    return b'RIFF' + struct.pack('<I', 36 + len(pcm)) + b'WAVEfmt ' + struct.pack('<IHHIIHH', 16, 1, 1, 24000, 48000, 2, 16) + \
+        b'data' + struct.pack('<I', len(pcm)) + pcm
+
+
+class Voices(unittest.TestCase):
+    PCM = struct.pack('<4h', 1, 2, 3, 4)
+
+    def test_auto_order_and_choice(self):
+        self.assertIsNone(tts.provider())
+        with mock.patch.dict(os.environ, {'DEEPGRAM_API_KEY': 'd', 'OPENAI_API_KEY': 'o'}):
+            self.assertEqual(tts.provider(), 'openai')
+            self.assertEqual(tts.describe(), ('OpenAI', 'alloy'))
+        with mock.patch.dict(os.environ, {'AZURE_SPEECH_KEY': 'a'}):
+            self.assertIsNone(tts.provider())           # Azure needs the region too
+        with mock.patch.dict(os.environ, {'OPENAI_API_KEY': 'o', 'TTS_PROVIDER': 'local'}):
+            self.assertIsNone(tts.provider())
+
+    def test_requests_and_audio(self):
+        cases = {
+            'openai': ({'OPENAI_API_KEY': 'o', 'OPENAI_VOICE': 'nova'}, PCM_REPLY,
+                       'https://api.openai.com/v1/audio/speech', 'authorization', 'Bearer o'),
+            'google': ({'GOOGLE_TTS_API_KEY': 'g'}, {'audioContent': base64.b64encode(wav(PCM_BYTES)).decode()},
+                       'https://texttospeech.googleapis.com/v1/text:synthesize', 'x-goog-api-key', 'g'),
+            'azure': ({'AZURE_SPEECH_KEY': 'a', 'AZURE_SPEECH_REGION': 'westeurope'}, PCM_REPLY,
+                      'https://westeurope.tts.speech.microsoft.com/cognitiveservices/v1', 'ocp-apim-subscription-key', 'a'),
+            'deepgram': ({'DEEPGRAM_API_KEY': 'd'}, PCM_REPLY,
+                         'https://api.deepgram.com/v1/speak?model=aura-2-thalia-en&encoding=linear16&sample_rate=24000&container=none',
+                         'authorization', 'Token d'),
+        }
+        for name, (env, reply, url, hname, hval) in cases.items():
+            http = FakeHTTP(reply)
+            text = 'Hello from %s & <friends>.' % name
+            with mock.patch.dict(os.environ, env), mock.patch('urllib.request.urlopen', http):
+                pcm, billed = tts.line(text)
+                again, billed2 = tts.line(text)           # cached: no second request
+            got_url, headers, body = http.last
+            self.assertEqual((got_url, headers[hname], len(http.seen)), (url, hval, 1), name)
+            self.assertEqual((list(pcm), billed, billed2), ([1, 2, 3, 4], len(text), 0), name)
+            if name == 'azure':
+                self.assertIn(b'&amp; &lt;friends&gt;', body)
+            if name == 'openai':
+                self.assertEqual(json.loads(body)['voice'], 'nova')
+
+    def test_bad_azure_region_is_refused(self):
+        with mock.patch.dict(os.environ, {'AZURE_SPEECH_KEY': 'a', 'AZURE_SPEECH_REGION': 'evil.com/x?'}), \
+                mock.patch('urllib.request.urlopen', FakeHTTP(b'')):
+            with self.assertRaises(RuntimeError):
+                tts.line('hi there')
+
+
+PCM_BYTES = Voices.PCM
+PCM_REPLY = Voices.PCM

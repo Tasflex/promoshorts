@@ -1,16 +1,21 @@
-"""Narration: ElevenLabs when ELEVENLABS_API_KEY is set, else a free local voice:
-macOS `say`, or `espeak-ng` on Linux (apt install espeak-ng).
+"""Narration. Pick a voice service with TTS_PROVIDER, or leave it on `auto` to use the first one whose key is set:
+ElevenLabs, OpenAI, Google Cloud Text-to-Speech, Azure Speech, Deepgram. With none (or TTS_PROVIDER=local) a free
+local voice is used: macOS `say`, or `espeak-ng` on Linux (apt install espeak-ng).
 
 Every line is cached by a hash of (voice, model, text), so re-renders after edits only pay for changed lines.
 """
+import base64
 import hashlib
 import json
 import os
 import shutil
 import subprocess
+import re
+import urllib.error
 import urllib.parse
 import urllib.request
 import wave
+from xml.sax.saxutils import escape
 
 import numpy as np
 
@@ -80,24 +85,117 @@ def sample(name):
     return path
 
 
+# name -> (label, key variable(s), voice variable, default voice)
+PROVIDERS = {
+    'elevenlabs': ('ElevenLabs', ('ELEVENLABS_API_KEY',), '', 'Brian (pick in the editor)'),
+    'openai': ('OpenAI', ('OPENAI_API_KEY',), 'OPENAI_VOICE', 'alloy'),
+    'google': ('Google Cloud', ('GOOGLE_TTS_API_KEY',), 'GOOGLE_VOICE', 'en-US-Neural2-D'),
+    'azure': ('Azure Speech', ('AZURE_SPEECH_KEY', 'AZURE_SPEECH_REGION'), 'AZURE_VOICE', 'en-US-AndrewNeural'),
+    'deepgram': ('Deepgram', ('DEEPGRAM_API_KEY',), 'DEEPGRAM_VOICE', 'aura-2-thalia-en'),
+}
+
+
+def _has(name):
+    return all(os.environ.get(v, '').strip() for v in PROVIDERS[name][1])
+
+
+def provider():
+    """The voice service to use, or None for the free local voice."""
+    want = os.environ.get('TTS_PROVIDER', 'auto').strip().lower() or 'auto'
+    if want == 'local':
+        return None
+    if want != 'auto':
+        if want not in PROVIDERS:
+            raise ValueError('TTS_PROVIDER must be auto, local or one of: ' + ', '.join(PROVIDERS))
+        return want if _has(want) else None
+    return next((p for p in PROVIDERS if _has(p)), None)
+
+
+def voice_name(name):
+    return os.environ.get(PROVIDERS[name][2], '').strip() or PROVIDERS[name][3] if PROVIDERS[name][2] else ''
+
+
+def describe():
+    """('OpenAI', 'alloy') for the active voice service, or None for the local voice."""
+    p = provider()
+    return (PROVIDERS[p][0], voice_name(p) or PROVIDERS[p][3]) if p else None
+
+
+def _post(url, body, headers, label):
+    data = body if isinstance(body, bytes) else json.dumps(body).encode()
+    req = urllib.request.Request(url, data=data, method='POST', headers=dict({'User-Agent': 'promo-shorts'}, **headers))
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            return r.read()
+    except urllib.error.HTTPError as e:
+        raise RuntimeError('%s returned HTTP %d: %s' % (label, e.code, e.read(300).decode('utf-8', 'replace'))) from None
+
+
+def _synth(name, text, voice, prev, nxt):
+    """Raw int16 mono PCM at RATE from a voice service."""
+    env = os.environ.get
+    if name == 'elevenlabs':
+        body = {'text': text, 'model_id': MODEL, 'previous_text': prev, 'next_text': nxt,
+                'voice_settings': {'stability': 0.5, 'similarity_boost': 0.8, 'style': 0.15, 'use_speaker_boost': True}}
+        return _eleven('/v1/text-to-speech/%s?output_format=pcm_%d' % (voice, RATE), env('ELEVENLABS_API_KEY'), 'POST', body)
+    if name == 'openai':   # response_format pcm is 24 kHz, 16-bit, mono
+        body = {'model': env('OPENAI_TTS_MODEL', 'gpt-4o-mini-tts'), 'voice': voice, 'input': text, 'response_format': 'pcm'}
+        if env('OPENAI_TTS_INSTRUCTIONS'):
+            body['instructions'] = env('OPENAI_TTS_INSTRUCTIONS')
+        return _post('https://api.openai.com/v1/audio/speech', body,
+                     {'Authorization': 'Bearer ' + env('OPENAI_API_KEY'), 'Content-Type': 'application/json'}, 'OpenAI')
+    if name == 'google':
+        lang = env('GOOGLE_TTS_LANGUAGE') or '-'.join(voice.split('-')[:2]) or 'en-US'
+        body = {'input': {'text': text}, 'voice': {'languageCode': lang, 'name': voice},
+                'audioConfig': {'audioEncoding': 'LINEAR16', 'sampleRateHertz': RATE}}
+        out = json.loads(_post('https://texttospeech.googleapis.com/v1/text:synthesize', body,
+                               {'X-Goog-Api-Key': env('GOOGLE_TTS_API_KEY'), 'Content-Type': 'application/json'}, 'Google'))
+        wav = base64.b64decode(out['audioContent'])
+        return wav[44:] if wav[:4] == b'RIFF' else wav          # LINEAR16 comes back as a WAV file
+    if name == 'azure':
+        region = env('AZURE_SPEECH_REGION', '').strip().lower()
+        if not re.fullmatch(r'[a-z0-9]+', region):
+            raise RuntimeError('AZURE_SPEECH_REGION should look like eastus or westeurope')
+        ssml = ("<speak version='1.0' xml:lang='en-US'><voice name='%s'>%s</voice></speak>"
+                % (escape(voice, {"'": '&apos;'}), escape(text)))
+        return _post('https://%s.tts.speech.microsoft.com/cognitiveservices/v1' % region, ssml.encode(),
+                     {'Ocp-Apim-Subscription-Key': env('AZURE_SPEECH_KEY'), 'Content-Type': 'application/ssml+xml',
+                      'X-Microsoft-OutputFormat': 'raw-24khz-16bit-mono-pcm'}, 'Azure')
+    if name == 'deepgram':
+        q = urllib.parse.urlencode({'model': voice, 'encoding': 'linear16', 'sample_rate': RATE, 'container': 'none'})
+        return _post('https://api.deepgram.com/v1/speak?' + q, {'text': text},
+                     {'Authorization': 'Token ' + env('DEEPGRAM_API_KEY'), 'Content-Type': 'application/json'}, 'Deepgram')
+    raise ValueError(name)
+
+
 def line(text, voice='Brian', prev='', nxt='', free=False):
-    """Return int16 mono PCM at RATE for one narration line, and the characters billed (0 if cached/free)."""
-    key = None if free else os.environ.get('ELEVENLABS_API_KEY')
+    """Return int16 mono PCM at RATE for one narration line, and the characters billed (0 if cached/free).
+    `voice` is the ElevenLabs voice picked in the editor; other services use their *_VOICE setting."""
+    name = None if free else provider()
     d = cache_dir()
-    if key:
-        vid = voice_id(voice, key)
-        h = hashlib.md5(('11|' + vid + MODEL + text).encode()).hexdigest()[:16]
+    if name:
+        if name == 'elevenlabs':
+            vid, tag = voice_id(voice, os.environ['ELEVENLABS_API_KEY']), '11|'
+            h = hashlib.md5((tag + vid + MODEL + text).encode()).hexdigest()[:16]   # same cache names as before
+        else:
+            vid = voice_name(name)
+            h = hashlib.md5(('%s|%s|%s|%s' % (name, vid, os.environ.get('OPENAI_TTS_MODEL', '') if name == 'openai' else '',
+                                              text)).encode()).hexdigest()[:16]
         path = os.path.join(d, h + '.pcm')
         billed = 0
         if not os.path.exists(path):
-            body = {'text': text, 'model_id': MODEL, 'previous_text': prev, 'next_text': nxt,
-                    'voice_settings': {'stability': 0.5, 'similarity_boost': 0.8, 'style': 0.15, 'use_speaker_boost': True}}
-            pcm = _eleven('/v1/text-to-speech/%s?output_format=pcm_%d' % (vid, RATE), key, 'POST', body)
+            pcm = _synth(name, text, vid, prev, nxt)
+            pcm = pcm[:len(pcm) // 2 * 2]
             with open(path + '.tmp', 'wb') as f:
                 f.write(pcm)
             os.replace(path + '.tmp', path)
             billed = len(text)
-        return np.frombuffer(open(path, 'rb').read(), dtype=np.int16), billed
+        with open(path, 'rb') as f:
+            return np.frombuffer(f.read(), dtype=np.int16), billed
+    return _local(text, d), 0
+
+
+def _local(text, d):
     if shutil.which('say'):
         say_voice = os.environ.get('SAY_VOICE', 'Daniel')
         h = hashlib.md5(('say|' + say_voice + text).encode()).hexdigest()[:16]
@@ -105,17 +203,17 @@ def line(text, voice='Brian', prev='', nxt='', free=False):
         if not os.path.exists(path):
             subprocess.run(['say', '-v', say_voice, '-r', '175', '--file-format=WAVE',
                             '--data-format=LEI16@%d' % RATE, '-o', path, text], check=True)
-        return _read_wav(path), 0
+        return _read_wav(path)
     exe = shutil.which('espeak-ng') or shutil.which('espeak')
     if not exe:
-        raise RuntimeError('No voice available: set ELEVENLABS_API_KEY or install espeak-ng')
+        raise RuntimeError('No voice available: set a voice service key (see .env.example) or install espeak-ng')
     ev = os.environ.get('ESPEAK_VOICE', 'en-us')
     h = hashlib.md5(('espeak|' + ev + text).encode()).hexdigest()[:16]
     path = os.path.join(d, h + '.wav')
     if not os.path.exists(path):
         subprocess.run([exe, '-v', ev, '-s', '160', '-w', path + '.tmp.wav', text], check=True)
         os.replace(path + '.tmp.wav', path)
-    return _read_wav(path), 0
+    return _read_wav(path)
 
 
 def _read_wav(path):

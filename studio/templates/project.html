@@ -9,7 +9,7 @@
     <h1>{{ p['name'] or 'Reading your site…' }}</h1>
     <div class="sub">{{ p['url'] }}</div>
   </div>
-  {% if plan %}<span class="tag {{ plan['planner'] }}">{{ 'AI script' if plan['planner'] == 'claude' else 'Draft script' }}</span>{% endif %}
+  {% if plan %}<span class="tag {{ 'draft' if plan['planner'] == 'draft' else 'claude' }}">{{ 'Draft script' if plan['planner'] == 'draft' else 'AI script' }}</span>{% endif %}
 </div>
 
 {% if p['status'] == 'planning' %}

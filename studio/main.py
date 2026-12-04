@@ -22,8 +22,9 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 import engine
 from engine.looks import LOOK_DOCS, LOOKS
 from engine.templates import TEMPLATE_DOCS, TEMPLATE_FIELDS, TEMPLATE_LABELS, TEMPLATES
+from engine import tts
 from engine.tts import VOICE_NAMES, VOICES, sample as voice_sample
-from pipeline import editor
+from pipeline import editor, llm
 from pipeline.planner import estimated_seconds
 from pipeline.scrape import UnsafeURL, check_url
 
@@ -69,10 +70,30 @@ def check_csrf(request, token):
 
 def page(request, name, **ctx):
     ctx.update(request=request, app_name=config.APP_NAME, csrf=csrf_token(request), repo_url=config.REPO_URL,
-               hosted_url=config.HOSTED_URL, billing=False, cost=0, ai_on=config.ANTHROPIC,
+               hosted_url=config.HOSTED_URL, billing=False, cost=0,
                flash=request.session.pop('flash', None), path=request.url.path,
                css_ver=int(os.path.getmtime(os.path.join(STATIC, 'style.css'))))
     return tpl.TemplateResponse(request, name, ctx)
+
+
+def engines():
+    """What writes the scripts and what speaks them, from the keys in .env. A bad setting is shown, not raised."""
+    out = {'writer': None, 'voice': None, 'problems': []}
+    for k, mod in (('writer', llm), ('voice', tts)):
+        try:
+            out[k] = mod.describe()
+        except ValueError as e:
+            out['problems'].append(str(e))
+    out['writers'] = [v[0] for v in llm.PROVIDERS.values()]
+    out['voices'] = [v[0] for v in tts.PROVIDERS.values()]
+    return out
+
+
+def eleven_voices():
+    try:
+        return VOICES if tts.provider() == 'elevenlabs' else []
+    except ValueError:
+        return []
 
 
 def go(url, flash=None, request=None):
@@ -99,7 +120,7 @@ def home():
 def dashboard(request: Request):
     projects = db.all_('SELECT p.*, (SELECT COUNT(*) FROM jobs j WHERE j.project_id=p.id AND j.status=\'done\') videos '
                        'FROM projects p ORDER BY p.id DESC')
-    return page(request, 'dashboard.html', projects=projects, voice_on=config.ELEVENLABS)
+    return page(request, 'dashboard.html', projects=projects, eng=engines())
 
 
 @app.post('/projects')
@@ -132,7 +153,7 @@ def project(request: Request, pid: int):
     return page(request, 'project.html', p=p, plan=plan, jobs=jobs, ver=editor.plan_version(p['plan']),
                 templates=list(TEMPLATES), docs=TEMPLATE_DOCS, labels=TEMPLATE_LABELS, fields=TEMPLATE_FIELDS, looks=LOOKS,
                 look_docs=LOOK_DOCS, look_ver=editor.look_version(plan) if plan else '',
-                voices=VOICES if config.ELEVENLABS else [], est=estimated_seconds(plan) if plan else 0)
+                voices=eleven_voices(), est=estimated_seconds(plan) if plan else 0)
 
 
 @app.get('/projects/{pid}/status')
