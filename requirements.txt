@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+jinja2
+python-multipart
+itsdangerous
+anthropic
+skia-python
+numpy
+imageio-ffmpeg

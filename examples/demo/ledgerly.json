@@ -1,0 +1,9 @@
+{"brand": {"name": "Ledgerly", "url": "https://ledgerly.example", "tagline": "Invoices that chase themselves.", "bg": "#F4F7FF", "ink": "#121A33", "accent": "#3E5BFF", "accent2": "#22C3A6", "logo": "examples/demo/ledgerly.svg"},
+ "highlight": ["unpaid", "chasing", "reminders", "paid", "automatically", "free"],
+ "cover": {"pre": "You did the work.", "headline": "So why are you", "punch": "still unpaid?", "reframe": "Stop chasing. Start getting paid.", "noise": ["overdue", "30 days late", "just following up", "per my last email", "pending", "overdue", "any update?", "reminder #4", "invoice.pdf", "late"]},
+ "beats": [
+  {"template": "problem_hook", "say": "You finished the job weeks ago. So why are you still chasing the money?", "title": "Still chasing", "subtitle": "unpaid invoices?", "items": ["awkward follow-ups"]},
+  {"template": "brand_intro", "say": "Ledgerly sends your invoices and polite reminders, automatically.", "subtitle": "Invoices that chase themselves", "items": ["Auto reminders", "Pay by card"]},
+  {"template": "pick_list", "say": "Built for designers, developers and consultants.", "title": "Made for freelancers", "items": ["Designers", "Developers", "Writers", "Consultants", "Photographers", "Agencies"], "picks": [0, 1, 3]},
+  {"template": "score_card", "say": "See who has paid, who is late, and what is coming in this month.", "title": "This month", "score": 72, "subtitle": "collected", "items": ["12 paid", "3 due", "1 late"], "bars": [{"label": "Paid", "value": 0.72}, {"label": "Due this week", "value": 0.2}, {"label": "Overdue", "value": 0.08}]},
+  {"template": "cta", "say": "Send your first invoice free at ledgerly.", "caption": "Send your first invoice free at ledgerly.example", "title": "Start free", "items": ["No card needed"]}]}

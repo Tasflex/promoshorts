@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{{ app_name }} studio{% endblock %}</title>
+<meta name="robots" content="{% block robots %}noindex, nofollow{% endblock %}">
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css?v={{ css_ver }}">
+{% block head %}{% endblock %}
+</head>
+<body>
+<header class="top">
+  <div class="container">
+    <a class="brand" href="/dashboard"><img class="mark" src="/static/logo.svg" alt="" width="32" height="32">{{ app_name }} <span class="pill">studio</span></a>
+    <nav class="nav">
+      <a href="/dashboard" class="{{ 'on' if path.startswith('/dashboard') or path.startswith('/projects') }}">Projects</a>
+      <a href="{{ repo_url }}" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <div class="actions">
+      <a href="{{ repo_url }}#readme" class="link" target="_blank" rel="noopener">Help</a>
+    </div>
+  </div>
+</header>
+{% if flash %}<div class="flash"><div>{{ flash }}</div></div>{% endif %}
+<main>{% block body %}{% endblock %}</main>
+<footer class="app-foot"><div class="container"><span>{{ app_name }} studio · open source under the MIT licence · runs on your own API keys · <a href="{{ hosted_url }}" target="_blank" rel="noopener">hosted version</a></span></div></footer>
+</body>
+</html>

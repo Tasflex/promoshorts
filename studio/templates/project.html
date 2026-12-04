@@ -1,0 +1,227 @@
+{% extends "base.html" %}
+{% block title %}{{ p['name'] or p['url'] }} · {{ app_name }}{% endblock %}
+{% block robots %}noindex, nofollow{% endblock %}
+{% block body %}
+<div class="container page">
+<div class="page-head">
+  <div>
+    <div class="crumbs"><a href="/dashboard">Projects</a> / {{ p['name'] or p['url'] }}</div>
+    <h1>{{ p['name'] or 'Reading your site…' }}</h1>
+    <div class="sub">{{ p['url'] }}</div>
+  </div>
+  {% if plan %}<span class="tag {{ plan['planner'] }}">{{ 'AI script' if plan['planner'] == 'claude' else 'Draft script' }}</span>{% endif %}
+</div>
+
+{% if p['status'] == 'planning' %}
+<section class="card center" id="planning">
+  <div class="spinner"></div>
+  <h3>Writing your script</h3>
+  <p class="muted">This takes up to a minute.</p>
+  <div class="planning-steps"><span>✓ Reading your pages</span><span>✓ Picking up your colours and logo</span><span>… Writing scenes around your customer's problem</span></div>
+</section>
+<script>
+setInterval(async () => { const r = await fetch('/projects/{{ p["id"] }}/status'); const s = await r.json();
+  if (s.status !== 'planning') location.reload(); }, 2500);
+</script>
+{% elif p['status'] == 'error' %}
+<section class="card">
+  <p class="error">Could not prepare this project: {{ p['error'] }}</p>
+  <form method="post" action="/projects/{{ p['id'] }}/retry"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn">Try again</button></form>
+</section>
+{% else %}
+{% set cur = plan.get('look') or 'clean' %}
+{% macro shot(src, alt, cls='') %}<span class="shot {{ cls }}"><img loading="lazy" src="{{ src }}" alt="{{ alt }}" onload="this.parentNode.classList.add('ok')" onerror="this.parentNode.classList.add('ok')"><i>Drawing preview…</i></span>{% endmacro %}
+{% if plan['notes'] %}
+<details class="ai-notes"><summary><span aria-hidden="true">ⓘ</span> Notes from the AI</summary><p>{{ plan['notes'] }}</p></details>
+{% endif %}
+
+{% if jobs %}
+<section id="renders" class="step-block">
+  <div class="step-title"><h2>Your videos</h2></div>
+  <div class="renders">
+  {% for j in jobs %}
+    <div class="card render job" data-job="{{ j['id'] }}" data-status="{{ j['status'] }}">
+      {% if j['status'] == 'done' %}
+        <video controls preload="metadata" poster="/jobs/{{ j['id'] }}/cover" src="/jobs/{{ j['id'] }}/video"></video>
+        <div class="row"><a class="btn small" href="/jobs/{{ j['id'] }}/video?download=1">Download MP4</a>
+        <a class="btn ghost small" href="/jobs/{{ j['id'] }}/cover?download=1">Download cover</a></div>
+        <p class="muted" style="margin:8px 0 0">{{ '%.1f' % (j['seconds'] or 0) }} s · 1080×1920</p>
+      {% elif j['status'] == 'failed' %}
+        <p class="error">Render failed{{ ', credits refunded' if billing }}. {{ j['error'] }}</p>
+      {% else %}
+        <p>{{ 'Waiting in queue…' if j['status'] == 'queued' else 'Rendering…' }}</p>
+        <div class="progress"><div style="width: {{ (j['progress'] * 100)|round }}%"></div></div>
+      {% endif %}
+    </div>
+  {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+<form method="post" action="/projects/{{ p['id'] }}/save" id="editor">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="beat_count" value="{{ plan['beats']|length }}">
+<button name="action" value="save" hidden aria-hidden="true" tabindex="-1" id="save-default"></button>
+
+<section class="step-block">
+  <div class="step-title"><span class="step-n">1</span><div><h2>Check your video</h2><p class="muted">Your script is ready. These are the scenes in order. Click one to change its words.</p></div></div>
+  <div class="storyboard big">
+    <a href="#cover" data-open-script>{{ shot('/projects/%d/cover.png?v=%s' % (p['id'], ver), 'Cover') }}<span>Cover</span></a>
+    {% for b in plan['beats'] %}<a href="#beat-{{ loop.index0 }}" data-open-script>{{ shot('/projects/%d/preview/%d.png?v=%s' % (p['id'], loop.index0, ver), 'Scene %d' % loop.index) }}<span>{{ loop.index }}. {{ labels.get(b['template'], (b['template'], ''))[0] }}</span></a>{% endfor %}
+  </div>
+  <button type="button" class="btn ghost" id="toggle-script">✎ Edit script</button>
+</section>
+
+<section class="step-block">
+  <div class="step-title"><span class="step-n">2</span><div><h2>Pick a style and a voice</h2><p class="muted">Each style uses your website's colours. Click one to see it.</p></div></div>
+  <div class="look-cards">
+    {% for key, lk in looks.items() %}
+    <label class="look-card{{ ' on' if key == cur }}">
+      <input type="radio" name="look" value="{{ key }}" {{ 'checked' if key == cur }}>
+      {{ shot('/projects/%d/look/%s.jpg?v=%s' % (p['id'], key, look_ver), lk['label'] ~ ' style preview') }}
+      <b>{{ lk['label'] }}</b>{% if key == plan.get('look_suggested') %}<span class="badge">Suggested</span>{% endif %}
+    </label>
+    {% endfor %}
+  </div>
+  {% if voices %}
+  {% set names = voices|map('first')|list %}
+  <div class="voices" role="radiogroup" aria-label="Voice">
+    <span class="lab">Voice <span class="muted">press ▶ to listen</span></span>
+    <div class="voice-row">
+    {% for name, desc in voices %}
+    <label class="voice{{ ' on' if name == plan['voice'] }}{{ ' extra' if loop.index > 3 and name != plan['voice'] }}">
+      <input type="radio" name="voice" value="{{ name }}" {{ 'checked' if name == plan['voice'] }}>
+      <button type="button" class="play" data-voice="{{ name }}" aria-label="Play {{ name }}">▶</button>
+      <span><b>{{ name }}</b><small>{{ desc }}</small></span>
+    </label>
+    {% endfor %}
+    <button type="button" class="link more-voices">More voices ({{ voices|length - 3 }})</button>
+    </div>
+    {% if plan['voice'] not in names %}<input type="hidden" name="voice_custom" value="{{ plan['voice'] }}">{% endif %}
+  </div>
+  {% else %}
+  <label class="voice-text">Voice <input name="voice" value="{{ plan['voice'] }}"></label>
+  {% endif %}
+</section>
+
+<section class="step-block script" id="script" hidden>
+  <div class="step-title"><span class="step-n">✎</span><div><h2>Edit the script</h2><p class="muted">Change what the voice says. Press "Save" at the bottom to redraw the previews.</p></div></div>
+  <div class="editor">
+    <div class="beats">
+      {% for b in plan['beats'] %}{% set i = loop.index0 %}{% set lab = labels.get(b['template'], (b['template'], '')) %}
+      <div class="card beat scene" id="beat-{{ i }}" data-template="{{ b['template'] }}">
+        {{ shot('/projects/%d/preview/%d.png?v=%s' % (p['id'], i, ver), 'Scene %d preview' % (i + 1), 'still') }}
+        <div class="fields">
+          <div class="scene-head">
+            <span class="n">{{ i + 1 }}</span>
+            <b class="scene-name">{{ lab[0] }}</b>
+            <span class="tools">
+              <button name="action" value="up:{{ i }}" class="link" title="Move up" aria-label="Move scene up">↑</button>
+              <button name="action" value="down:{{ i }}" class="link" title="Move down" aria-label="Move scene down">↓</button>
+              <button name="action" value="delete:{{ i }}" class="link danger" title="Delete" aria-label="Delete scene">✕</button>
+            </span>
+          </div>
+          <label>What the voice says<textarea name="beat-{{ i }}-say" rows="2">{{ b['say'] }}</textarea></label>
+          <details class="more">
+            <summary>More options</summary>
+            <label>Scene type
+              <select name="beat-{{ i }}-template" class="tsel">
+                {% for t in templates %}<option value="{{ t }}" {% if t == b['template'] %}selected{% endif %}>{{ labels.get(t, (t, ''))[0] }}</option>{% endfor %}
+              </select>
+            </label>
+            <p class="hint">{{ lab[1] }}</p>
+            <label>On-screen caption <span class="muted">(blank = same as the voice)</span><input name="beat-{{ i }}-caption" value="{{ b['caption'] }}"></label>
+            <div class="two"><label class="f title">Headline <input name="beat-{{ i }}-title" value="{{ b['title'] }}"></label>
+            <label class="f subtitle">Second line <input name="beat-{{ i }}-subtitle" value="{{ b['subtitle'] }}"></label></div>
+            <label class="f items">List <span class="muted">(one per line)</span><textarea name="beat-{{ i }}-items" rows="3">{{ b['items']|join('\n') }}</textarea></label>
+            <label class="f picks">Highlight these items <span class="muted">(numbers, e.g. 1, 3)</span><input name="beat-{{ i }}-picks" value="{% for x in b['picks'] %}{{ x + 1 }}{% if not loop.last %}, {% endif %}{% endfor %}"></label>
+            <label class="f score">Score (0-100) <input type="number" min="0" max="100" name="beat-{{ i }}-score" value="{{ b['score'] }}"></label>
+            <label class="f bars">Bars <span class="muted">(label: 0.8, one per line)</span><textarea name="beat-{{ i }}-bars" rows="3">{% for x in b['bars'] %}{{ x['label'] }}: {{ x['value'] }}
+{% endfor %}</textarea></label>
+            <label class="f icon">Icon <select name="beat-{{ i }}-icon">{% for ic in ['check','lock','shield'] %}<option {% if ic == b['icon'] %}selected{% endif %}>{{ ic }}</option>{% endfor %}</select></label>
+          </details>
+        </div>
+      </div>
+      {% endfor %}
+      <div class="add-scene">
+        <select name="new_template" aria-label="New scene type">{% for t in templates %}<option value="{{ t }}">{{ labels.get(t, (t, ''))[0] }}</option>{% endfor %}</select>
+        <button name="action" value="add" class="btn ghost">Add scene</button>
+      </div>
+    </div>
+    <aside>
+      <details class="card panel" id="cover">
+        <summary>Cover image</summary>
+        {{ shot('/projects/%d/cover.png?v=%s' % (p['id'], ver), 'Cover preview', 'cover-img') }}
+        <label>Small line on top <input name="cover_pre" value="{{ plan['cover']['pre'] }}"></label>
+        <label>Headline <input name="cover_headline" value="{{ plan['cover']['headline'] }}"></label>
+        <label>Big coloured words <input name="cover_punch" value="{{ plan['cover']['punch'] }}"></label>
+        <label>Hopeful line <input name="cover_reframe" value="{{ plan['cover']['reframe'] }}"></label>
+        <label>Background words <span class="muted">(comma separated)</span><input name="cover_noise" value="{{ plan['cover']['noise']|join(', ') }}"></label>
+      </details>
+      <details class="card panel">
+        <summary>Brand &amp; colours</summary>
+        <label>Name <input name="brand_name" value="{{ plan['brand']['name'] }}"></label>
+        <label>Tagline <input name="brand_tagline" value="{{ plan['brand']['tagline'] }}"></label>
+        <label>Website <input name="brand_url" value="{{ plan['brand']['url'] }}"></label>
+        <div class="colors">
+          {% for f, lab in [('bg','Background'),('ink','Text'),('accent','Accent'),('accent2','Accent 2')] %}
+          <label>{{ lab }}<input type="color" name="brand_{{ f }}" value="{{ plan['brand'][f]|lower }}"></label>
+          {% endfor %}
+        </div>
+        <label>Words to colour in captions <input name="highlight" value="{{ plan['highlight']|join(', ') }}"></label>
+      </details>
+    </aside>
+  </div>
+</section>
+
+<div class="dock">
+  <span class="info"><span class="step-n sm">3</span> About <b>{{ est }} s</b> · {{ plan['beats']|length }} scenes{% if cost %} · uses <b>{{ cost }}</b> credit{{ '' if cost == 1 else 's' }}{% endif %}</span>
+  <button name="action" value="save" class="btn ghost">Save</button>
+  <button name="action" value="render" class="btn">Make my video</button>
+</div>
+</form>
+
+
+<script>
+const FIELDS = {{ fields|tojson }};
+function sync(card){ const t = card.querySelector('.tsel').value, use = FIELDS[t] || ['title','subtitle','items'];
+  card.querySelectorAll('.f').forEach(el => { el.style.display = use.some(f => el.classList.contains(f)) ? '' : 'none'; }); }
+// edit script panel: opens from the button or a scene thumbnail, stays open across saves
+const script = document.getElementById('script'), tbtn = document.getElementById('toggle-script'), KEY = 'script-open-{{ p["id"] }}';
+function showScript(on) { script.hidden = !on; tbtn.textContent = on ? 'Hide script' : '✎ Edit script';
+  try { sessionStorage.setItem(KEY, on ? '1' : ''); } catch (e) {} }
+tbtn.addEventListener('click', () => { showScript(script.hidden); if (!script.hidden) script.scrollIntoView({behavior: 'smooth'}); });
+document.querySelectorAll('[data-open-script]').forEach(a => a.addEventListener('click', () => {
+  showScript(true); if (a.getAttribute('href') === '#cover') document.getElementById('cover').open = true; }));
+let keep = false; try { keep = !!sessionStorage.getItem(KEY); } catch (e) {}
+if (keep || /^#(beat-|cover)/.test(location.hash)) { showScript(true); if (location.hash) setTimeout(() => { const el = document.querySelector(location.hash); if (el) el.scrollIntoView(); }, 50); }
+const mv = document.querySelector('.more-voices');
+if (mv) { if (!document.querySelector('.voice.extra')) mv.remove();
+  mv.addEventListener('click', () => { document.querySelectorAll('.voice.extra').forEach(v => v.classList.remove('extra')); mv.remove(); }); }
+// style picker: switching saves and refreshes the previews
+document.querySelectorAll('.look-card input').forEach(r => r.addEventListener('change', () => {
+  document.querySelectorAll('.look-card').forEach(c => c.classList.toggle('on', c.contains(r) && r.checked));
+  document.getElementById('editor').requestSubmit(document.getElementById('save-default'));
+}));
+// voice samples
+let audio = null, playing = null;
+document.querySelectorAll('.voice .play').forEach(b => b.addEventListener('click', e => {
+  e.preventDefault();
+  if (audio) { audio.pause(); if (playing) playing.textContent = '▶'; }
+  if (playing === b) { playing = null; return; }
+  audio = new Audio('/voices/' + b.dataset.voice + '.mp3'); playing = b; b.textContent = '■';
+  audio.onended = audio.onerror = () => { b.textContent = '▶'; playing = null; };
+  audio.play().catch(() => { b.textContent = '▶'; playing = null; });
+}));
+document.querySelectorAll('.voice input').forEach(r => r.addEventListener('change', () =>
+  document.querySelectorAll('.voice').forEach(v => v.classList.toggle('on', v.contains(r)))));
+document.querySelectorAll('.beat').forEach(c => { sync(c); c.querySelector('.tsel').addEventListener('change', () => sync(c)); });
+document.querySelectorAll('.job[data-status="queued"], .job[data-status="running"]').forEach(el => {
+  const t = setInterval(async () => { const r = await fetch('/jobs/' + el.dataset.job + '.json'); const s = await r.json();
+    const bar = el.querySelector('.progress div'); if (bar) bar.style.width = Math.round(s.progress * 100) + '%';
+    if (s.status === 'done' || s.status === 'failed') { clearInterval(t); location.reload(); } }, 2000);
+});
+</script>
+{% endif %}
+</div>
+{% endblock %}

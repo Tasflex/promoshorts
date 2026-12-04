@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Projects · {{ app_name }} studio{% endblock %}
+{% block body %}
+<div class="container page">
+  {% if not ai_on or not voice_on %}
+  <div class="notice">
+    <div>
+      {% if not ai_on %}<b>No Anthropic key yet:</b> scripts are drafted by simple rules. Add <code>ANTHROPIC_API_KEY</code> to <code>.env</code> for AI-written scripts.<br>{% endif %}
+      {% if not voice_on %}<b>No ElevenLabs key yet:</b> the voice-over uses your computer's built-in voice. Add <code>ELEVENLABS_API_KEY</code> for natural voices.{% endif %}
+    </div>
+  </div>
+  {% endif %}
+  <div class="new-video{{ '' if projects else ' solo' }}">
+    <div>
+      <span class="eyebrow">New video</span>
+      <h2>{{ 'Which website should we turn into a Short?' if projects else 'Make your first video' }}</h2>
+      <p class="muted">Paste a website. The studio reads it and writes a script you can edit.</p>
+      <form method="post" action="/projects">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <div class="urlbar">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"/></svg>
+          <input name="url" placeholder="yourbusiness.com" required aria-label="Website URL">
+          <button class="btn">Read the site</button>
+        </div>
+        <details class="extra">
+          <summary>Add details (optional)</summary>
+          <div class="extra-fields">
+            <label>Length <select name="seconds"><option value="20">20 seconds</option><option value="40" selected>40 seconds</option><option value="60">60 seconds</option></select></label>
+            <label>Who is it for? <input name="audience" placeholder="e.g. job seekers with interviews coming up"></label>
+          </div>
+        </details>
+      </form>
+    </div>
+  </div>
+
+  {% if projects %}
+  <div class="page-head">
+    <div><h1>Projects</h1><div class="sub">{{ projects|length }} project{{ '' if projects|length == 1 else 's' }}, stored in your data folder</div></div>
+  </div>
+  <div class="projects">
+  {% for p in projects %}
+    <div class="studio-project">
+      <a class="project" href="/projects/{{ p['id'] }}">
+        <div class="thumb">{% if p['status'] == 'ready' %}<img src="/projects/{{ p['id'] }}/cover.png" alt="" loading="lazy">{% elif p['status'] == 'planning' %}<div class="spinner"></div>{% else %}<span>!</span>{% endif %}</div>
+        <div class="meta">
+          <b>{{ p['name'] or 'Reading site…' }}</b>
+          <span>{{ p['url'] }}</span>
+          <span class="tag {{ p['status'] }}">{{ {'ready': 'Ready to edit', 'planning': 'Writing script', 'error': 'Needs attention'}.get(p['status'], p['status']) }}{% if p['videos'] %} · {{ p['videos'] }} video{{ '' if p['videos'] == 1 else 's' }}{% endif %}</span>
+        </div>
+      </a>
+      <form method="post" action="/projects/{{ p['id'] }}/delete" onsubmit="return confirm('Delete this project and its videos?')">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><button class="link" title="Delete project">Delete</button>
+      </form>
+    </div>
+  {% endfor %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

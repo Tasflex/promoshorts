@@ -1,0 +1,9 @@
+{"brand": {"name": "Brewlane", "url": "https://brewlane.example", "tagline": "Fresh beans, at your door.", "bg": "#F6EFE6", "ink": "#2A1B12", "accent": "#B5562B", "accent2": "#E2A65A", "logo": "examples/demo/brewlane.svg"},
+ "highlight": ["stale", "fresh", "roasted", "48", "hours", "pause", "free"],
+ "cover": {"pre": "Paid for 'premium' beans?", "headline": "So why does it", "punch": "taste stale?", "reframe": "Fresh is a delivery problem.", "noise": ["bitter", "flat", "burnt", "best before 2024", "meh", "bitter", "sour", "dull", "3 months old", "flat"]},
+ "beats": [
+  {"template": "problem_hook", "say": "Why does your expensive coffee still taste stale?", "title": "Why does it", "subtitle": "taste stale?", "items": ["roasted months ago"]},
+  {"template": "brand_intro", "say": "Brewlane roasts your beans to order and ships them the same day.", "subtitle": "Roasted to order", "items": ["Single origin", "Ships same day"]},
+  {"template": "steps", "say": "Pick a roast, choose how often, and it lands in about forty eight hours.", "caption": "Pick a roast, choose how often, and it lands in about 48 hours.", "title": "How it works", "items": ["Pick a roast - light, medium or dark", "Choose how often - every 1 to 4 weeks", "It arrives - about 48 hours after roasting"]},
+  {"template": "checklist", "say": "Skip, pause or cancel any time. No contracts.", "icon": "check", "title": "Your plan, your rules", "items": ["Skip a delivery", "Pause any time", "Cancel in one tap"]},
+  {"template": "cta", "say": "Get your first bag free at brewlane.", "caption": "Get your first bag free at brewlane.example", "title": "Get your first bag free", "items": ["Free shipping on every order"]}]}

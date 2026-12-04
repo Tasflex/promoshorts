@@ -1,0 +1,8 @@
+{"brand": {"name": "FitNest", "url": "https://fitnest.example", "tagline": "Twenty minutes. Your living room.", "bg": "#101418", "ink": "#F2F5F7", "accent": "#C6F432", "accent2": "#34D1BF", "logo": "examples/demo/fitnest.svg"},
+ "highlight": ["gym", "twenty", "minutes", "home", "no", "equipment", "free"],
+ "cover": {"pre": "Paying for the gym?", "headline": "So why haven't", "punch": "you gone?", "reframe": "Train where you already are.", "noise": ["too tired", "traffic", "tomorrow", "membership fee", "too busy", "monday", "too far", "maybe", "next week", "rain"]},
+ "beats": [
+  {"template": "problem_hook", "say": "Paying for a gym you never actually go to?", "title": "Paying for a gym", "subtitle": "you never use?", "items": ["no time, no energy"]},
+  {"template": "brand_intro", "say": "FitNest gives you twenty minute workouts you can do at home.", "caption": "FitNest gives you 20-minute workouts you can do at home.", "subtitle": "20-minute home workouts", "items": ["No equipment", "Any fitness level"]},
+  {"template": "big_stat", "say": "Twenty minutes a day. That's all it takes to start.", "caption": "20 minutes a day. That's all it takes to start.", "title": "20 min", "subtitle": "a day to build the habit"},
+  {"template": "cta", "say": "Try your first week free at fitnest.", "caption": "Try your first week free at fitnest.example", "title": "Try a week free", "items": ["Cancel any time"]}]}
