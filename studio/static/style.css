@@ -682,3 +682,37 @@ section.band.blog-list { padding-top: 36px; }
 .settings .save-bar { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
 .settings .save-bar .muted { font-size: 13px; }
 @media (max-width: 700px) { .settings .row2 { grid-template-columns: 1fr; } }
+
+/* ---------------------------------------------------------------- open-source page */
+.oss-hero .stage.oss-stage { height: 600px; }
+.oss-hero .row { gap: 12px; }
+.oss-shots { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; max-width: 1040px; margin: 0 auto; }
+.oss-shots figure { margin: 0; }
+.oss-shots figure:first-child { grid-column: span 2; }
+.oss-shots img { display: block; width: 100%; height: auto; border-radius: 14px; border: 1px solid var(--line); box-shadow: var(--shadow-lg); }
+.oss-shots figcaption { margin-top: 10px; font-size: 14px; color: var(--muted); }
+.oss-shots figcaption b { color: var(--ink); }
+.oss-providers { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+.oss-providers .card { margin: 0; }
+.chips { list-style: none; padding: 0; margin: 16px 0 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.chips li { background: var(--soft); border: 1px solid var(--line); border-radius: 99px; padding: 6px 13px; font-size: 14px; font-weight: 600; color: var(--ink); }
+.oss-note { margin-top: 18px; font-size: 14px; }
+.center { text-align: center; justify-content: center; }
+.oss-compare-wrap { overflow-x: auto; }
+.oss-compare { width: 100%; max-width: 900px; margin: 0 auto; border-collapse: separate; border-spacing: 0; background: var(--white); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); font-size: 15px; }
+.oss-compare th, .oss-compare td { padding: 14px 18px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+.oss-compare tbody tr:last-child th, .oss-compare tbody tr:last-child td { border-bottom: 0; }
+.oss-compare thead th { font-size: 15px; font-weight: 800; color: var(--ink); }
+.oss-compare thead th:nth-child(2) { color: var(--coral); }
+.oss-compare tbody th { font-weight: 700; color: var(--ink); width: 18%; white-space: nowrap; }
+.oss-compare td { color: var(--ink-2); }
+@media (max-width: 900px) {
+  .oss-shots, .oss-providers { grid-template-columns: 1fr; }
+  .oss-shots figure:first-child { grid-column: auto; }
+  .oss-hero .stage.oss-stage { height: auto; padding: 10px 0 0; }
+}
+@media (max-width: 600px) {
+  .oss-compare { font-size: 13px; }
+  .oss-compare th, .oss-compare td { padding: 10px; }
+  .oss-compare tbody th { white-space: normal; width: auto; }
+}

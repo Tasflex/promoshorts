@@ -11,7 +11,7 @@
       <b>Voice:</b>
       {% if eng.voice %}{{ eng.voice[0] }} <span class="muted">({{ eng.voice[1] }})</span>
       {% else %}your computer's built-in voice. For natural voices <a href="/settings">add a key</a> for any of {{ eng.voices | join(', ') }} (in <code>.env</code>: <code>ELEVENLABS_API_KEY</code>, <code>DEEPGRAM_API_KEY</code> ...).{% endif %}
-      {% if eng.writer and eng.voice %}<a class="muted" href="/settings">Change</a>{% endif %}
+      {% if eng.writer and eng.voice %} · <a href="/settings">Change</a>{% endif %}
     </div>
   </div>
   <div class="new-video{{ '' if projects else ' solo' }}">
